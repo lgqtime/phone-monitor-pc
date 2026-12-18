@@ -1,0 +1,686 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#080b11">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>电脑屏幕 · 虚拟鼠标</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #080b11; color: #e8eef8; touch-action: none; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: max(10px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+             max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    overscroll-behavior: none;
+  }
+  main { width: 100%; max-width: 1500px; display: flex; flex-direction: column; gap: 8px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 20px; padding: 0 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 650; white-space: nowrap; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #f59e0b; flex: 0 0 auto; }
+  .dot.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .16); }
+  .dot.err { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, .16); }
+  #meta { min-width: 0; overflow: hidden; color: #8d9bb0; font-size: 12px; text-align: right; text-overflow: ellipsis; white-space: nowrap; }
+
+  .stage { width: 100%; display: flex; align-items: center; justify-content: center; }
+  .viewport {
+    position: relative;
+    flex: 0 0 auto;
+    width: min(100%, 560px);
+    aspect-ratio: 16 / 10;
+    overflow: hidden;
+    border-radius: 12px;
+    background: #0f172a;
+    box-shadow: 0 0 0 1px rgba(148, 163, 184, .22), 0 16px 48px rgba(0, 0, 0, .45);
+    touch-action: none;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .viewport.live { cursor: crosshair; }
+  #screen {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    opacity: 0;
+    pointer-events: none;
+    transform-origin: center center;
+    will-change: transform;
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #screen.live { opacity: 1; }
+  .cursor-mark {
+    position: absolute;
+    left: 0;
+    top: 0;
+    z-index: 4;
+    width: 22px;
+    height: 22px;
+    margin: -11px 0 0 -11px;
+    border: 1.5px solid #60a5fa;
+    border-radius: 50%;
+    background: rgba(96, 165, 250, .16);
+    box-shadow: 0 0 0 1px rgba(8, 11, 17, .8), 0 0 14px rgba(96, 165, 250, .65);
+    pointer-events: none;
+  }
+  .cursor-mark::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 4px;
+    height: 4px;
+    margin: -2px 0 0 -2px;
+    border-radius: 50%;
+    background: #bfdbfe;
+  }
+  .cursor-mark[hidden] { display: none; }
+  .placeholder {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 20px;
+    background: linear-gradient(160deg, #111827, #0c1320);
+    color: #93a4ba;
+    font-size: 14px;
+    line-height: 1.6;
+    text-align: center;
+  }
+  .placeholder.hidden { display: none; }
+  .spinner {
+    width: 26px; height: 26px; border-radius: 50%;
+    border: 2px solid rgba(148, 163, 184, .22); border-top-color: #60a5fa;
+    animation: spin .9s linear infinite;
+  }
+  .placeholder.error .spinner { border-color: rgba(239, 68, 68, .35); border-top-color: #ef4444; animation-duration: 1.8s; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px 14px;
+  }
+  .control-group { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .ctrl-btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 40px; min-width: 44px; padding: 0 12px;
+    border: 1px solid rgba(148, 163, 184, .22);
+    border-radius: 11px;
+    background: #111a28;
+    color: #e8eef8;
+    font-family: inherit; font-size: 14px; font-weight: 650; line-height: 1;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .ctrl-btn:active:not(:disabled) { background: #1c2a3f; transform: scale(.96); }
+  .ctrl-btn:disabled { opacity: .35; cursor: default; }
+  .mouse-btn { min-width: 58px; }
+  .mouse-btn.left { background: #17335f; border-color: #2e5b9e; color: #dbeafe; }
+  .wheel-btn { min-width: 44px; padding: 0 10px; color: #c6d4e8; font-size: 15px; }
+  .zoom-btn { min-width: 46px; font-size: 20px; }
+  #zoomReset { min-width: 78px; color: #c6d4e8; font-size: 14px; font-variant-numeric: tabular-nums; }
+
+  .hint { min-height: 18px; margin: 0; color: #8391a5; font-size: 12px; line-height: 1.5; text-align: center; }
+  .hint.ok { color: #86efac; }
+  .hint.bad { color: #fca5a5; }
+
+  @media (orientation: landscape) and (max-height: 500px) {
+    body { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+    main { gap: 6px; }
+    header { min-height: 18px; }
+    .toolbar { gap: 6px 12px; }
+    .control-group { gap: 6px; }
+    .ctrl-btn { height: 34px; padding: 0 10px; }
+    .mouse-btn { min-width: 52px; }
+    .wheel-btn { min-width: 40px; padding: 0 8px; }
+    .zoom-btn { min-width: 40px; font-size: 18px; }
+    #zoomReset { min-width: 70px; font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header id="topbar">
+    <div class="brand"><span class="dot" id="dot"></span><span>电脑屏幕 · 虚拟鼠标</span></div>
+    <div id="meta">正在连接…</div>
+  </header>
+  <div class="stage" id="stage">
+    <div class="viewport" id="viewport">
+      <img id="screen" alt="电脑屏幕实时画面" draggable="false">
+      <div class="cursor-mark" id="cursorMark" hidden></div>
+      <div class="placeholder" id="placeholder">
+        <div class="spinner"></div>
+        <div id="placeholderText">正在连接电脑画面…</div>
+      </div>
+    </div>
+  </div>
+  <div class="toolbar" id="toolbar">
+    <div class="control-group" role="group" aria-label="虚拟鼠标">
+      <button class="ctrl-btn mouse-btn left" id="leftClick" type="button" disabled>左键</button>
+      <button class="ctrl-btn mouse-btn" id="rightClick" type="button" disabled>右键</button>
+      <button class="ctrl-btn wheel-btn" id="wheelUp" type="button" aria-label="滚轮向上" title="滚轮向上（按住连续滚动）" disabled>▲</button>
+      <button class="ctrl-btn wheel-btn" id="wheelDown" type="button" aria-label="滚轮向下" title="滚轮向下（按住连续滚动）" disabled>▼</button>
+    </div>
+    <div class="control-group" role="group" aria-label="画面缩放">
+      <button class="ctrl-btn zoom-btn" id="zoomOut" type="button" aria-label="缩小画面" disabled>−</button>
+      <button class="ctrl-btn zoom-btn" id="zoomReset" type="button" aria-label="当前已适应屏幕" disabled>100%</button>
+      <button class="ctrl-btn zoom-btn" id="zoomIn" type="button" aria-label="放大画面" disabled>＋</button>
+    </div>
+  </div>
+  <p class="hint" id="hint">轻触画面 = 移动光标 · 点下方按钮左键 / 右键 / 滚轮</p>
+</main>
+<script>
+(() => {
+  "use strict";
+  const img = document.getElementById("screen");
+  const viewport = document.getElementById("viewport");
+  const stage = document.getElementById("stage");
+  const topbar = document.getElementById("topbar");
+  const toolbar = document.getElementById("toolbar");
+  const leftClickBtn = document.getElementById("leftClick");
+  const rightClickBtn = document.getElementById("rightClick");
+  const wheelUpBtn = document.getElementById("wheelUp");
+  const wheelDownBtn = document.getElementById("wheelDown");
+  const zoomOutBtn = document.getElementById("zoomOut");
+  const zoomInBtn = document.getElementById("zoomIn");
+  const zoomResetBtn = document.getElementById("zoomReset");
+  const cursorMark = document.getElementById("cursorMark");
+  const placeholder = document.getElementById("placeholder");
+  const placeholderText = document.getElementById("placeholderText");
+  const dot = document.getElementById("dot");
+  const meta = document.getElementById("meta");
+  const hint = document.getElementById("hint");
+  const mainEl = document.querySelector("main");
+
+  const HINT_DEFAULT = "轻触画面 = 移动光标 · 点下方按钮左键 / 右键 / 滚轮";
+  const MIN_ZOOM = 1;
+  const MAX_ZOOM = 5;
+  const ZOOM_STEP = 0.25;
+  const DRAG_THRESHOLD = 7;
+  const WHEEL_HOLD_DELAY = 420;
+  const WHEEL_REPEAT_INTERVAL = 120;
+
+  let retryTimer = null;
+  let retryDelay = 500;
+  let live = false;
+  let hintTimer = null;
+
+  let naturalW = 0;
+  let naturalH = 0;
+  let baseW = 0;
+  let baseH = 0;
+  let zoom = 1;
+  let panX = 0;
+  let panY = 0;
+
+  let cursorNormX = null;
+  let cursorNormY = null;
+
+  const pointers = new Map();
+  let gesture = null;
+  let inputQueue = Promise.resolve();
+
+  // ---------- 状态与提示 ----------
+
+  function setHint(text, kind) {
+    clearTimeout(hintTimer);
+    hint.textContent = text;
+    hint.className = "hint" + (kind ? " " + kind : "");
+    if (kind) {
+      hintTimer = setTimeout(() => {
+        hint.textContent = HINT_DEFAULT;
+        hint.className = "hint";
+      }, 900);
+    }
+  }
+
+  function updateControlsUI() {
+    zoomResetBtn.textContent = Math.round(zoom * 100) + "%";
+    zoomOutBtn.disabled = !live || zoom <= MIN_ZOOM + 0.001;
+    zoomInBtn.disabled = !live || zoom >= MAX_ZOOM - 0.001;
+    zoomResetBtn.disabled = !live;
+    zoomResetBtn.setAttribute(
+      "aria-label",
+      zoom > MIN_ZOOM + 0.001 ? "恢复到适应屏幕" : "当前已适应屏幕"
+    );
+    leftClickBtn.disabled = !live;
+    rightClickBtn.disabled = !live;
+    wheelUpBtn.disabled = !live;
+    wheelDownBtn.disabled = !live;
+  }
+
+  // 把“上次移动到的桌面归一化坐标”画在手机画面上的对应位置，缩放/平移后自动跟随。
+  function updateCursorMarker() {
+    if (!live || cursorNormX === null || cursorNormY === null) {
+      cursorMark.hidden = true;
+      return;
+    }
+    const vp = viewport.getBoundingClientRect();
+    const ir = img.getBoundingClientRect();
+    const px = ir.left - vp.left + cursorNormX * ir.width;
+    const py = ir.top - vp.top + cursorNormY * ir.height;
+    if (px < -1 || py < -1 || px > vp.width + 1 || py > vp.height + 1) {
+      cursorMark.hidden = true;
+      return;
+    }
+    cursorMark.hidden = false;
+    cursorMark.style.transform = "translate3d(" + px + "px," + py + "px,0)";
+  }
+
+  function applyTransform() {
+    img.style.transform = "translate3d(" + panX + "px," + panY + "px,0) scale(" + zoom + ")";
+    updateCursorMarker();
+    updateControlsUI();
+  }
+
+  function clampPan() {
+    if (zoom <= MIN_ZOOM + 0.0001) {
+      zoom = MIN_ZOOM;
+      panX = 0;
+      panY = 0;
+      return;
+    }
+    const maxX = baseW * (zoom - 1) / 2;
+    const maxY = baseH * (zoom - 1) / 2;
+    panX = Math.min(maxX, Math.max(-maxX, panX));
+    panY = Math.min(maxY, Math.max(-maxY, panY));
+  }
+
+  // 让画面（或加载占位框）始终恰好放进可用宽高，zoom=1 即“适应屏幕”。
+  function layoutViewport() {
+    const bodyStyle = getComputedStyle(document.body);
+    const padY = (parseFloat(bodyStyle.paddingTop) || 0) + (parseFloat(bodyStyle.paddingBottom) || 0);
+    const gap = parseFloat(getComputedStyle(mainEl).rowGap) || 0;
+    const chromeH = topbar.offsetHeight + toolbar.offsetHeight + hint.offsetHeight + gap * 3;
+    const availH = Math.max(120, window.innerHeight - padY - chromeH);
+    const availW = Math.max(120, stage.clientWidth);
+
+    const aspectW = naturalW || 16;
+    const aspectH = naturalH || 10;
+    const scale = Math.min(availW / aspectW, availH / aspectH);
+    baseW = Math.max(1, Math.floor(aspectW * scale));
+    baseH = Math.max(1, Math.floor(aspectH * scale));
+    viewport.style.width = baseW + "px";
+    viewport.style.height = baseH + "px";
+    clampPan();
+    applyTransform();
+  }
+
+  // 以视口中心为原点的坐标进行缩放，anchorX/anchorY 是相对中心的像素偏移。
+  function zoomTo(target, anchorX = 0, anchorY = 0) {
+    target = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, target));
+    const modelX = (anchorX - panX) / zoom;
+    const modelY = (anchorY - panY) / zoom;
+    zoom = target;
+    panX = anchorX - zoom * modelX;
+    panY = anchorY - zoom * modelY;
+    clampPan();
+    applyTransform();
+  }
+
+  function cancelGestures() {
+    for (const id of pointers.keys()) {
+      try { viewport.releasePointerCapture(id); } catch (_) {}
+    }
+    pointers.clear();
+    gesture = null;
+  }
+
+  // ---------- 画面连接 ----------
+
+  function showConnecting(reconnect) {
+    live = false;
+    cancelGestures();
+    dot.className = "dot";
+    meta.textContent = reconnect ? "正在重连…" : "正在连接…";
+    placeholderText.textContent = reconnect ? "画面连接中断，正在重连…" : "正在连接电脑画面…";
+    placeholder.classList.remove("hidden", "error");
+    img.classList.remove("live");
+    viewport.classList.remove("live");
+    updateCursorMarker();
+    updateControlsUI();
+  }
+
+  function connect(reconnect) {
+    clearTimeout(retryTimer);
+    showConnecting(reconnect);
+    img.src = "/stream?t=" + Date.now();
+  }
+
+  img.addEventListener("load", () => {
+    const nw = img.naturalWidth;
+    const nh = img.naturalHeight;
+    if (!nw || !nh) return;
+    if (live && naturalW === nw && naturalH === nh) return;
+    naturalW = nw;
+    naturalH = nh;
+    live = true;
+    retryDelay = 500;
+    dot.className = "dot on";
+    placeholder.classList.add("hidden");
+    img.classList.add("live");
+    viewport.classList.add("live");
+    meta.textContent = "实时 · " + nw + "×" + nh;
+    layoutViewport();
+  });
+
+  img.addEventListener("error", () => {
+    if (!img.getAttribute("src")) return;
+    live = false;
+    cancelGestures();
+    clearTimeout(retryTimer);
+    dot.className = "dot err";
+    meta.textContent = "连接中断，重连中…";
+    placeholderText.textContent = "无法连接电脑画面，正在重试…";
+    placeholder.classList.remove("hidden");
+    placeholder.classList.add("error");
+    img.classList.remove("live");
+    viewport.classList.remove("live");
+    updateCursorMarker();
+    updateControlsUI();
+    retryTimer = setTimeout(() => connect(true), retryDelay);
+    retryDelay = Math.min(3000, retryDelay * 1.6);
+  });
+
+  // ---------- 输入队列：保证“先移动、后点击”的顺序 ----------
+
+  function enqueueInput(path, payload, okText) {
+    const body = JSON.stringify(payload || {});
+    inputQueue = inputQueue.then(async () => {
+      try {
+        const response = await fetch(path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+          cache: "no-store",
+        });
+        if (!response.ok) {
+          let message = "操作失败";
+          try {
+            const data = await response.json();
+            if (data && data.error) message = data.error;
+          } catch (_) {
+            // 非 JSON 响应时沿用默认提示
+          }
+          throw new Error(message);
+        }
+        if (okText) setHint(okText, "ok");
+        return true;
+      } catch (err) {
+        setHint((err && err.message) || "操作发送失败，请检查连接", "bad");
+        return false;
+      }
+    });
+    return inputQueue;
+  }
+
+  // 轻触画面只移动光标，不点击；后面的左键/右键按钮才会点击。
+  function sendMove(clientX, clientY) {
+    if (!live) return;
+    const rect = img.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
+    cursorNormX = x;
+    cursorNormY = y;
+    updateCursorMarker();
+    enqueueInput("/move", { x, y });
+  }
+
+  // ---------- 虚拟鼠标按键 / 滚轮按钮 / 缩放按钮 ----------
+
+  leftClickBtn.addEventListener("click", () => {
+    if (live) enqueueInput("/left", {}, "已发送左键点击");
+  });
+  rightClickBtn.addEventListener("click", () => {
+    if (live) enqueueInput("/right", {}, "已发送右键点击");
+  });
+
+  function bindWheelButton(btn, direction, okText) {
+    let holdTimer = null;
+    let repeatTimer = null;
+    let activeId = null;
+
+    const stop = () => {
+      clearTimeout(holdTimer);
+      clearInterval(repeatTimer);
+      holdTimer = null;
+      repeatTimer = null;
+      activeId = null;
+    };
+
+    btn.addEventListener("pointerdown", (e) => {
+      if (!live || btn.disabled) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      e.preventDefault();
+      stop();
+      activeId = e.pointerId;
+      try { btn.setPointerCapture(e.pointerId); } catch (_) {}
+      enqueueInput("/wheel", { direction }, okText);
+      holdTimer = setTimeout(() => {
+        repeatTimer = setInterval(() => {
+          if (live && activeId !== null) enqueueInput("/wheel", { direction });
+        }, WHEEL_REPEAT_INTERVAL);
+      }, WHEEL_HOLD_DELAY);
+    });
+
+    const finish = (e) => {
+      if (activeId !== null && e.pointerId === activeId) stop();
+    };
+    btn.addEventListener("pointerup", finish);
+    btn.addEventListener("pointercancel", finish);
+    btn.addEventListener("lostpointercapture", finish);
+    // 键盘 Enter/空格触发的 click 没有 pointerdown（detail 为 0），这里补一次。
+    btn.addEventListener("click", (e) => {
+      if (e.detail === 0 && live) enqueueInput("/wheel", { direction }, okText);
+    });
+    btn.addEventListener("contextmenu", (e) => e.preventDefault());
+  }
+  bindWheelButton(wheelUpBtn, "up", "已向上滚动");
+  bindWheelButton(wheelDownBtn, "down", "已向下滚动");
+
+  zoomInBtn.addEventListener("click", () => {
+    if (live) zoomTo(zoom + ZOOM_STEP);
+  });
+  zoomOutBtn.addEventListener("click", () => {
+    if (live) zoomTo(zoom - ZOOM_STEP);
+  });
+  zoomResetBtn.addEventListener("click", () => {
+    if (live) zoomTo(MIN_ZOOM);
+  });
+
+  viewport.addEventListener("wheel", (e) => {
+    if (!live) return;
+    e.preventDefault();
+    const rect = viewport.getBoundingClientRect();
+    const ax = e.clientX - (rect.left + rect.width / 2);
+    const ay = e.clientY - (rect.top + rect.height / 2);
+    zoomTo(zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), ax, ay);
+  }, { passive: false });
+
+  // ---------- 单指轻触 = 移动光标，单指拖动 = 平移，双指 = 捏合缩放 ----------
+
+  function startPinch() {
+    if (pointers.size < 2) {
+      gesture = null;
+      return;
+    }
+    const pts = Array.from(pointers.values());
+    const a = pts[0];
+    const b = pts[1];
+    const rect = viewport.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    gesture = {
+      mode: "pinch",
+      startDist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
+      startZoom: zoom,
+      startPanX: panX,
+      startPanY: panY,
+      startMidX: (a.x + b.x) / 2 - cx,
+      startMidY: (a.y + b.y) / 2 - cy,
+      centerX: cx,
+      centerY: cy,
+    };
+  }
+
+  viewport.addEventListener("pointerdown", (e) => {
+    if (!live) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    if (pointers.size >= 2) return;
+    e.preventDefault();
+    try { viewport.setPointerCapture(e.pointerId); } catch (_) {}
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    if (pointers.size === 1) {
+      gesture = {
+        mode: "tap",
+        id: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startPanX: panX,
+        startPanY: panY,
+      };
+    } else {
+      startPinch(); // 第二根手指落下后立即取消“移动”，改为捏合
+    }
+  });
+
+  viewport.addEventListener("pointermove", (e) => {
+    const p = pointers.get(e.pointerId);
+    if (!p || !gesture) return;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    e.preventDefault();
+
+    if (gesture.mode === "pinch") {
+      if (pointers.size < 2) return;
+      const pts = Array.from(pointers.values());
+      const a = pts[0];
+      const b = pts[1];
+      const dist = Math.max(1, Math.hypot(a.x - b.x, a.y - b.y));
+      const targetZoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, gesture.startZoom * dist / gesture.startDist));
+      const curMidX = (a.x + b.x) / 2 - gesture.centerX;
+      const curMidY = (a.y + b.y) / 2 - gesture.centerY;
+      const modelX = (gesture.startMidX - gesture.startPanX) / gesture.startZoom;
+      const modelY = (gesture.startMidY - gesture.startPanY) / gesture.startZoom;
+      zoom = targetZoom;
+      panX = curMidX - zoom * modelX;
+      panY = curMidY - zoom * modelY;
+      clampPan();
+      applyTransform();
+      return;
+    }
+
+    if (gesture.mode === "tap") {
+      const dx = e.clientX - gesture.startX;
+      const dy = e.clientY - gesture.startY;
+      if (Math.hypot(dx, dy) <= DRAG_THRESHOLD) return;
+      gesture.mode = "pan";
+      gesture.startX = e.clientX;
+      gesture.startY = e.clientY;
+      gesture.startPanX = panX;
+      gesture.startPanY = panY;
+    }
+
+    if (gesture.mode === "pan") {
+      if (zoom <= MIN_ZOOM + 0.0001) return;
+      panX = gesture.startPanX + (e.clientX - gesture.startX);
+      panY = gesture.startPanY + (e.clientY - gesture.startY);
+      clampPan();
+      applyTransform();
+    }
+  });
+
+  function finishPointer(e, cancelled) {
+    if (!pointers.has(e.pointerId)) return;
+    const finished = gesture;
+    pointers.delete(e.pointerId);
+    try { viewport.releasePointerCapture(e.pointerId); } catch (_) {}
+
+    if (!pointers.size) {
+      gesture = null;
+      // 只有“按下到抬起都没移动、且没有第二根手指参与”的单指手势才移动光标。
+      if (!cancelled && finished && finished.mode === "tap" && finished.id === e.pointerId) {
+        sendMove(e.clientX, e.clientY);
+      }
+      return;
+    }
+
+    if (pointers.size === 1) {
+      const entry = pointers.entries().next().value;
+      gesture = {
+        mode: "pan", // 捏合后剩下一根手指只允许继续平移，抬起时绝不误触移动
+        id: entry[0],
+        startX: entry[1].x,
+        startY: entry[1].y,
+        startPanX: panX,
+        startPanY: panY,
+      };
+    } else {
+      startPinch();
+    }
+  }
+
+  viewport.addEventListener("pointerup", (e) => finishPointer(e, false));
+  viewport.addEventListener("pointercancel", (e) => finishPointer(e, true));
+  viewport.addEventListener("contextmenu", (e) => e.preventDefault());
+  viewport.addEventListener("dragstart", (e) => e.preventDefault());
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+
+  // ---------- 窗口变化与前台恢复 ----------
+
+  let resizeTimer = null;
+  function scheduleLayout() {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(layoutViewport, 60);
+  }
+  window.addEventListener("resize", scheduleLayout);
+  window.addEventListener("orientationchange", () => setTimeout(layoutViewport, 180));
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", scheduleLayout);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) connect(true);
+  });
+  window.addEventListener("online", () => connect(true));
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) connect(true);
+  });
+
+  layoutViewport();
+  connect(false);
+})();
+</script>
+</body>
+</html>
