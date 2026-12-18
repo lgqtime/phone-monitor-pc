@@ -1,0 +1,14 @@
+# Python / 虚拟环境 / 构建产物
+.venv/
+__pycache__/
+*.py[cod]
+build/
+dist/
+
+# 本机访问密钥（不要提交）
+访问密钥.txt
+
+# 编辑器
+.idea/
+.vscode/
+*.swp
