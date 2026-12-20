@@ -166,10 +166,16 @@ class ExeSmokeTest(unittest.TestCase):
             'id="zoomReset"',
             'id="zoomIn"',
             'id="cursorMark"',
+            'id="textInput"',
+            'id="textSend"',
+            'id="backspaceBtn"',
+            'id="enterBtn"',
+            "/type",
+            "/key",
             "虚拟鼠标",
             "移动光标",
         ):
-            self.assertIn(marker, text, "exe 内置页面应包含虚拟鼠标与缩放界面")
+            self.assertIn(marker, text, "exe 内置页面应包含虚拟鼠标、文字输入与缩放界面")
 
         # 手机浏览器拼出多余路径时，不再出现“页面不存在”
         status, _, page = self.request("GET", "/some/extra/path", headers={"Cookie": cookie})
@@ -217,10 +223,19 @@ class ExeSmokeTest(unittest.TestCase):
             "POST", "/wheel", b'{"direction":"up"}', {"Content-Type": "application/json"}
         )
         self.assertEqual(status, 403)
+        status, _, _ = self.request(
+            "POST", "/type", b'{"text":"hello"}', {"Content-Type": "application/json"}
+        )
+        self.assertEqual(status, 403)
+        status, _, _ = self.request(
+            "POST", "/key", b'{"key":"backspace"}', {"Content-Type": "application/json"}
+        )
+        self.assertEqual(status, 403)
 
         cookie = self._cookie()
-        status, _, _ = self.request("GET", "/left", headers={"Cookie": cookie})
-        self.assertEqual(status, 405)
+        for path in ("/left", "/right", "/type", "/key"):
+            status, _, _ = self.request("GET", path, headers={"Cookie": cookie})
+            self.assertEqual(status, 405)
         status, _, _ = self.request("POST", "/click", b"{}", {"Content-Type": "application/json", "Cookie": cookie})
         self.assertEqual(status, 404)
 
