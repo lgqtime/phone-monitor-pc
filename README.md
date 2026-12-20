@@ -47,7 +47,7 @@
 **方式三：命令行**
 
 ```powershell
-.\\.venv\\Scripts\\python.exe server.py
+.\.venv\Scripts\python.exe server.py
 ```
 
 启动后终端会打印类似下面的地址，把**本次打印的完整链接**输入手机浏览器（手机和电脑需连同一个 Wi-Fi，默认端口 `18765`）：
@@ -61,10 +61,10 @@ http://192.168.1.23:18765/?k=mykey123
 ## 从源码打包 exe
 
 ```powershell
-.\\.venv\\Scripts\\pyinstaller.exe --noconfirm --clean --onefile --console --name "手机监控电脑" --add-data "static;static" --hidden-import mss.windows server.py
+.\.venv\Scripts\pyinstaller.exe --noconfirm --clean --onefile --console --name "手机监控电脑" --add-data "static;static" --hidden-import mss.windows server.py
 ```
 
-生成的单文件位于 `dist\\手机监控电脑.exe`，运行时会把 `static\\index.html` 解包到临时目录，并把 `访问密钥.txt` 读写在自己的所在目录。
+生成的单文件位于 `dist\手机监控电脑.exe`，运行时会把 `static\index.html` 解包到临时目录，并把 `访问密钥.txt` 读写在自己的所在目录。
 
 ## 操作方式
 
@@ -113,13 +113,13 @@ http://192.168.1.23:18765/?k=mykey123
 
 ```powershell
 # 流量更省 / 更流畅可调这三个
-.\\.venv\\Scripts\\python.exe server.py --fps 8 --width 960 --quality 55
+.\.venv\Scripts\python.exe server.py --fps 8 --width 960 --quality 55
 
 # 换端口
-.\\.venv\\Scripts\\python.exe server.py --port 18766
+.\.venv\Scripts\python.exe server.py --port 18766
 
 # 临时关闭访问密钥（不读取也不创建密钥文件；同一局域网内任何人知道地址就能查看和操作，不建议公共 Wi-Fi 使用）
-.\\.venv\\Scripts\\python.exe server.py --no-auth
+.\.venv\Scripts\python.exe server.py --no-auth
 ```
 
 | 参数 | 默认值 | 说明 |
@@ -133,8 +133,8 @@ http://192.168.1.23:18765/?k=mykey123
 ## 自检
 
 ```powershell
-.\\.venv\\Scripts\\python.exe tests\\test_smoke.py
-.\\.venv\\Scripts\\python.exe tests\\test_exe_smoke.py
+.\.venv\Scripts\python.exe tests\test_smoke.py
+.\.venv\Scripts\python.exe tests\test_exe_smoke.py
 ```
 
 第一条真实抓屏并起本地 HTTP 服务，验证密钥文件读写与删除重建、MJPEG 出帧、移动/左键/右键/滚轮/文字输入/按键接口、坐标换算和非法请求拦截；鼠标与键盘操作函数替换成记录器，不会真的移动、点击或打字。第二条启动打包后的 exe，验证首次运行自动询问并保存密钥、重启直接读取、删除或编辑密钥文件后生效、默认端口页面与实时画面。
