@@ -126,6 +126,36 @@
     justify-content: center;
     gap: 8px 14px;
   }
+  .keyboard {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+  }
+  .text-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: 520px;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid rgba(148, 163, 184, .28);
+    border-radius: 11px;
+    background: #0e1624;
+    color: #e8eef8;
+    font-family: inherit;
+    font-size: 16px;
+    line-height: 1.2;
+    outline: none;
+    touch-action: manipulation;
+    user-select: text;
+    -webkit-user-select: text;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .text-input::placeholder { color: #66768e; }
+  .text-input:focus { border-color: #3b82f6; box-shadow: 0 0 0 3px rgba(59, 130, 246, .18); }
+  .key-btn { min-width: 48px; padding: 0 10px; white-space: nowrap; }
+  #textSend { background: #17335f; border-color: #2e5b9e; color: #dbeafe; }
   .control-group { display: flex; align-items: center; justify-content: center; gap: 8px; }
   .ctrl-btn {
     display: inline-flex; align-items: center; justify-content: center;
@@ -158,6 +188,9 @@
     main { gap: 6px; }
     header { min-height: 18px; }
     .toolbar { gap: 6px 12px; }
+    .keyboard { gap: 6px; }
+    .text-input { height: 34px; padding: 0 10px; }
+    .key-btn { padding: 0 8px; }
     .control-group { gap: 6px; }
     .ctrl-btn { height: 34px; padding: 0 10px; }
     .mouse-btn { min-width: 52px; }
@@ -183,6 +216,12 @@
       </div>
     </div>
   </div>
+  <div class="keyboard" id="keyboard">
+    <input class="text-input" id="textInput" type="text" maxlength="1000" placeholder="输入要发送到电脑的文字…" enterkeyhint="send" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="要发送到电脑的文字">
+    <button class="ctrl-btn key-btn" id="textSend" type="button" disabled>发送</button>
+    <button class="ctrl-btn key-btn" id="backspaceBtn" type="button" aria-label="退格删除，按住连续删除" title="退格删除（按住连续删除）" disabled>删除</button>
+    <button class="ctrl-btn key-btn" id="enterBtn" type="button" aria-label="回车" title="回车" disabled>回车</button>
+  </div>
   <div class="toolbar" id="toolbar">
     <div class="control-group" role="group" aria-label="虚拟鼠标">
       <button class="ctrl-btn mouse-btn left" id="leftClick" type="button" disabled>左键</button>
@@ -196,7 +235,7 @@
       <button class="ctrl-btn zoom-btn" id="zoomIn" type="button" aria-label="放大画面" disabled>＋</button>
     </div>
   </div>
-  <p class="hint" id="hint">轻触画面 = 移动光标 · 点下方按钮左键 / 右键 / 滚轮</p>
+  <p class="hint" id="hint">轻触画面 = 移动光标 · 下方按钮点击 / 滚动 · 输入框可打字</p>
 </main>
 <script>
 (() => {
@@ -205,6 +244,11 @@
   const viewport = document.getElementById("viewport");
   const stage = document.getElementById("stage");
   const topbar = document.getElementById("topbar");
+  const keyboard = document.getElementById("keyboard");
+  const textInput = document.getElementById("textInput");
+  const textSendBtn = document.getElementById("textSend");
+  const backspaceBtn = document.getElementById("backspaceBtn");
+  const enterBtn = document.getElementById("enterBtn");
   const toolbar = document.getElementById("toolbar");
   const leftClickBtn = document.getElementById("leftClick");
   const rightClickBtn = document.getElementById("rightClick");
@@ -221,7 +265,7 @@
   const hint = document.getElementById("hint");
   const mainEl = document.querySelector("main");
 
-  const HINT_DEFAULT = "轻触画面 = 移动光标 · 点下方按钮左键 / 右键 / 滚轮";
+  const HINT_DEFAULT = "轻触画面 = 移动光标 · 下方按钮点击 / 滚动 · 输入框可打字";
   const MIN_ZOOM = 1;
   const MAX_ZOOM = 5;
   const ZOOM_STEP = 0.25;
@@ -276,6 +320,9 @@
     rightClickBtn.disabled = !live;
     wheelUpBtn.disabled = !live;
     wheelDownBtn.disabled = !live;
+    textSendBtn.disabled = !live || textInput.value.length === 0;
+    backspaceBtn.disabled = !live;
+    enterBtn.disabled = !live;
   }
 
   // 把“上次移动到的桌面归一化坐标”画在手机画面上的对应位置，缩放/平移后自动跟随。
@@ -320,7 +367,7 @@
     const bodyStyle = getComputedStyle(document.body);
     const padY = (parseFloat(bodyStyle.paddingTop) || 0) + (parseFloat(bodyStyle.paddingBottom) || 0);
     const gap = parseFloat(getComputedStyle(mainEl).rowGap) || 0;
-    const chromeH = topbar.offsetHeight + toolbar.offsetHeight + hint.offsetHeight + gap * 3;
+    const chromeH = topbar.offsetHeight + keyboard.offsetHeight + toolbar.offsetHeight + hint.offsetHeight + gap * 4;
     const availH = Math.max(120, window.innerHeight - padY - chromeH);
     const availW = Math.max(120, stage.clientWidth);
 
@@ -465,7 +512,8 @@
     if (live) enqueueInput("/right", {}, "已发送右键点击");
   });
 
-  function bindWheelButton(btn, direction, okText) {
+  // 按住不放会连续触发的按钮：滚轮 ▲/▼、退格删除共用。first 为 true 表示按下的首次触发。
+  function bindHoldRepeatButton(btn, fire) {
     let holdTimer = null;
     let repeatTimer = null;
     let activeId = null;
@@ -485,10 +533,10 @@
       stop();
       activeId = e.pointerId;
       try { btn.setPointerCapture(e.pointerId); } catch (_) {}
-      enqueueInput("/wheel", { direction }, okText);
+      fire(true);
       holdTimer = setTimeout(() => {
         repeatTimer = setInterval(() => {
-          if (live && activeId !== null) enqueueInput("/wheel", { direction });
+          if (live && activeId !== null) fire(false);
         }, WHEEL_REPEAT_INTERVAL);
       }, WHEEL_HOLD_DELAY);
     });
@@ -501,12 +549,52 @@
     btn.addEventListener("lostpointercapture", finish);
     // 键盘 Enter/空格触发的 click 没有 pointerdown（detail 为 0），这里补一次。
     btn.addEventListener("click", (e) => {
-      if (e.detail === 0 && live) enqueueInput("/wheel", { direction }, okText);
+      if (e.detail === 0 && live) fire(true);
     });
     btn.addEventListener("contextmenu", (e) => e.preventDefault());
   }
-  bindWheelButton(wheelUpBtn, "up", "已向上滚动");
-  bindWheelButton(wheelDownBtn, "down", "已向下滚动");
+  bindHoldRepeatButton(wheelUpBtn, (first) =>
+    enqueueInput("/wheel", { direction: "up" }, first ? "已向上滚动" : "")
+  );
+  bindHoldRepeatButton(wheelDownBtn, (first) =>
+    enqueueInput("/wheel", { direction: "down" }, first ? "已向下滚动" : "")
+  );
+  bindHoldRepeatButton(backspaceBtn, (first) =>
+    enqueueInput("/key", { key: "backspace" }, first ? "已删除一个字符" : "")
+  );
+
+  enterBtn.addEventListener("click", () => {
+    if (live) enqueueInput("/key", { key: "enter" }, "已发送回车");
+  });
+
+  // ---------- 文字输入：发送后清空输入框；发送失败且用户没输入新内容时自动恢复 ----------
+
+  let pendingText = null;
+
+  function sendTypedText() {
+    if (!live) return;
+    const text = textInput.value;
+    if (!text) return;
+    textInput.value = "";
+    updateControlsUI();
+    pendingText = text;
+    enqueueInput("/type", { text }, "已发送文字").then((ok) => {
+      if (!ok && pendingText === text) {
+        if (!textInput.value) textInput.value = text;
+        updateControlsUI();
+      }
+      if (pendingText === text) pendingText = null;
+    });
+  }
+
+  textInput.addEventListener("input", updateControlsUI);
+  textInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing) {
+      e.preventDefault();
+      sendTypedText();
+    }
+  });
+  textSendBtn.addEventListener("click", sendTypedText);
 
   zoomInBtn.addEventListener("click", () => {
     if (live) zoomTo(zoom + ZOOM_STEP);
