@@ -1,4 +1,4 @@
-"""手机看电脑屏幕，并支持移动光标、左键 / 右键、滚轮；Windows 电脑端，零前端构建。"""
+"""手机看电脑屏幕，并支持移动光标、左键 / 右键、滚轮、文字输入与退格；Windows 电脑端，零前端构建。"""
 
 from __future__ import annotations
 
@@ -25,8 +25,9 @@ from PIL import Image
 KEY_FILENAME = "访问密钥.txt"
 KEY_PATTERN = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 COOKIE_NAME = "screen_tap_key"
-MAX_BODY = 1024
-INPUT_PATHS = ("/move", "/left", "/right", "/wheel")
+MAX_BODY = 8192
+MAX_TEXT_LEN = 1000
+INPUT_PATHS = ("/move", "/left", "/right", "/wheel", "/type", "/key")
 
 MOUSEEVENTF_LEFTDOWN = 0x0002
 MOUSEEVENTF_LEFTUP = 0x0004
@@ -34,6 +35,14 @@ MOUSEEVENTF_RIGHTDOWN = 0x0008
 MOUSEEVENTF_RIGHTUP = 0x0010
 MOUSEEVENTF_WHEEL = 0x0800
 WHEEL_DELTA = 120
+
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_UNICODE = 0x0004
+VK_BACK = 0x08
+VK_TAB = 0x09
+VK_RETURN = 0x0D
+KEY_CODES = {"backspace": VK_BACK, "enter": VK_RETURN, "tab": VK_TAB}
 
 
 def _resource_dir() -> Path:
@@ -96,7 +105,45 @@ def ensure_access_key(path: Path, input_fn=input, output_fn=print) -> str:
         return value
 
 
-# ---------- Windows 鼠标 / 键盘注入（只有光标、左键、右键、滚轮） ----------
+# ---------- Windows 鼠标 / 键盘注入（光标、点击、滚轮、文字输入、退格/回车/Tab） ----------
+
+
+class _KEYBDINPUT(ctypes.Structure):
+    _fields_ = [
+        ("wVk", ctypes.c_uint16),
+        ("wScan", ctypes.c_uint16),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _MOUSEINPUT(ctypes.Structure):
+    _fields_ = [
+        ("dx", ctypes.c_int32),
+        ("dy", ctypes.c_int32),
+        ("mouseData", ctypes.c_uint32),
+        ("dwFlags", ctypes.c_uint32),
+        ("time", ctypes.c_uint32),
+        ("dwExtraInfo", ctypes.c_size_t),
+    ]
+
+
+class _HARDWAREINPUT(ctypes.Structure):
+    _fields_ = [
+        ("uMsg", ctypes.c_uint32),
+        ("wParamL", ctypes.c_uint16),
+        ("wParamH", ctypes.c_uint16),
+    ]
+
+
+class _INPUTUNION(ctypes.Union):
+    _fields_ = [("mi", _MOUSEINPUT), ("ki", _KEYBDINPUT), ("hi", _HARDWAREINPUT)]
+
+
+class INPUT(ctypes.Structure):
+    _anonymous_ = ("u",)
+    _fields_ = [("type", ctypes.c_uint32), ("u", _INPUTUNION)]
 
 
 def enable_dpi_awareness() -> None:
@@ -151,6 +198,61 @@ def wheel_scroll(delta: int) -> None:
     ctypes.windll.user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, int(delta), 0)
 
 
+def _keyboard_input(vk: int, scan: int, flags: int) -> INPUT:
+    item = INPUT()
+    item.type = INPUT_KEYBOARD
+    item.ki = _KEYBDINPUT(int(vk), int(scan), int(flags), 0, 0)
+    return item
+
+
+def _vk_tap(vk: int) -> list[INPUT]:
+    return [_keyboard_input(vk, 0, 0), _keyboard_input(vk, 0, KEYEVENTF_KEYUP)]
+
+
+def _send_keyboard(inputs: list[INPUT]) -> None:
+    """一次性提交整批键盘事件，避免多个线程之间把文字和按键穿插乱序。"""
+    _require_windows()
+    if not inputs:
+        return
+    user32 = ctypes.windll.user32
+    user32.SendInput.argtypes = (ctypes.c_uint, ctypes.POINTER(INPUT), ctypes.c_int)
+    user32.SendInput.restype = ctypes.c_uint
+    array = (INPUT * len(inputs))(*inputs)
+    sent = user32.SendInput(len(inputs), array, ctypes.sizeof(INPUT))
+    if sent != len(inputs):
+        raise OSError("键盘输入失败（电脑可能已锁屏、权限不足，或目标窗口不接受模拟输入）")
+
+
+def _build_text_inputs(text: str) -> list[INPUT]:
+    """把任意字符串转成 Unicode 按键序列；换行/制表符转成回车/Tab，中文和 emoji 用 UTF-16 码元。"""
+    inputs: list[INPUT] = []
+    for ch in text.replace("\r\n", "\n").replace("\r", "\n"):
+        if ch == "\n":
+            inputs.extend(_vk_tap(VK_RETURN))
+        elif ch == "\t":
+            inputs.extend(_vk_tap(VK_TAB))
+        else:
+            raw = ch.encode("utf-16-le")
+            for i in range(0, len(raw), 2):
+                unit = int.from_bytes(raw[i : i + 2], "little")
+                inputs.append(_keyboard_input(0, unit, KEYEVENTF_UNICODE))
+                inputs.append(_keyboard_input(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP))
+    return inputs
+
+
+def type_text(text: str) -> None:
+    """向当前焦点窗口输入文字（不经过输入法，支持中文与 emoji）。"""
+    _send_keyboard(_build_text_inputs(text))
+
+
+def press_key(name: str) -> None:
+    """按一次控制键：backspace 退格，enter 回车，tab 制表符。"""
+    vk = KEY_CODES.get(name)
+    if vk is None:
+        raise ValueError(f"不支持的按键: {name}")
+    _send_keyboard(_vk_tap(vk))
+
+
 def validate_unit(value: object, name: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} 必须是数字")
@@ -158,6 +260,18 @@ def validate_unit(value: object, name: str) -> float:
     if not math.isfinite(number) or not (0.0 <= number <= 1.0):
         raise ValueError(f"{name} 必须在 0 到 1 之间")
     return number
+
+
+def validate_text(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError("text 必须是字符串")
+    if not value:
+        raise ValueError("text 不能为空")
+    if len(value) > MAX_TEXT_LEN:
+        raise ValueError(f"text 长度不能超过 {MAX_TEXT_LEN} 个字符")
+    if any((ord(ch) < 0x20 and ch not in "\t\n\r") or ord(ch) == 0x7F for ch in value):
+        raise ValueError("text 不能包含控制字符")
+    return value
 
 
 # ---------- 屏幕采集 ----------
@@ -282,6 +396,8 @@ class App:
         left_click_fn=left_click,
         right_click_fn=right_click,
         wheel_fn=wheel_scroll,
+        type_fn=type_text,
+        key_fn=press_key,
     ):
         self.hub = hub
         self.token = token
@@ -289,6 +405,8 @@ class App:
         self.left_click_fn = left_click_fn
         self.right_click_fn = right_click_fn
         self.wheel_fn = wheel_fn
+        self.type_fn = type_fn
+        self.key_fn = key_fn
 
 
 # ---------- HTTP 服务 ----------
@@ -505,7 +623,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length) if length else b""
         payload: dict = {}
 
-        if path in ("/move", "/wheel"):
+        if path in ("/move", "/wheel", "/type", "/key"):
             content_type = self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
             if content_type != "application/json":
                 self._send_json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"ok": False, "error": "需要 JSON"})
@@ -528,6 +646,12 @@ class Handler(BaseHTTPRequestHandler):
                 direction = payload.get("direction")
                 if direction not in ("up", "down"):
                     raise ValueError("direction 只能是 up 或 down")
+            elif path == "/type":
+                text = validate_text(payload.get("text"))
+            elif path == "/key":
+                key_name = payload.get("key")
+                if key_name not in KEY_CODES:
+                    raise ValueError("key 只能是 backspace、enter 或 tab")
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
             return
@@ -539,8 +663,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.app.left_click_fn()
             elif path == "/right":
                 self.app.right_click_fn()
-            else:
+            elif path == "/wheel":
                 self.app.wheel_fn(WHEEL_DELTA if direction == "up" else -WHEEL_DELTA)
+            elif path == "/type":
+                self.app.type_fn(text)
+            else:
+                self.app.key_fn(key_name)
         except Exception as exc:
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -579,7 +707,7 @@ def local_ipv4_addresses() -> list[str]:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="手机查看电脑屏幕，并控制光标、左键、右键和滚轮")
+    parser = argparse.ArgumentParser(description="手机查看电脑屏幕，并控制光标、左键、右键、滚轮、文字输入和退格")
     parser.add_argument("--port", type=int, default=18765, help="监听端口（默认 18765）")
     parser.add_argument("--fps", type=float, default=10.0, help="画面帧率，1~30（默认 10）")
     parser.add_argument(
@@ -623,7 +751,7 @@ def main() -> None:
     ips = local_ipv4_addresses()
     suffix = f"?k={quote(token, safe='')}" if token else ""
     print("=" * 62)
-    print(" 手机监控电脑（移动光标 + 左键 / 右键 / 滚轮）")
+    print(" 手机监控电脑（移动光标 + 左键 / 右键 / 滚轮 + 文字输入 / 退格）")
     print(f" 主屏 {hub.monitor['width']}×{hub.monitor['height']} → 传输 {hub.out_width}×{hub.out_height} @ {args.fps:g} FPS")
     print(" 手机和电脑连接同一个 Wi-Fi / 局域网后，在手机浏览器打开：")
     if ips:
