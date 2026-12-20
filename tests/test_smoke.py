@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import http.client
 import json
 import sys
@@ -29,6 +30,8 @@ class ServerFlowTest(unittest.TestCase):
         cls.lefts: list[bool] = []
         cls.rights: list[bool] = []
         cls.wheels: list[int] = []
+        cls.typed: list[str] = []
+        cls.keys: list[str] = []
         cls.app = server.App(
             cls.hub,
             TOKEN,
@@ -36,6 +39,8 @@ class ServerFlowTest(unittest.TestCase):
             left_click_fn=lambda: cls.lefts.append(True),
             right_click_fn=lambda: cls.rights.append(True),
             wheel_fn=lambda delta: cls.wheels.append(delta),
+            type_fn=lambda text: cls.typed.append(text),
+            key_fn=lambda key: cls.keys.append(key),
         )
         cls.httpd = server.MonitorServer(("127.0.0.1", 0), cls.app)
         cls.port = cls.httpd.server_address[1]
@@ -56,6 +61,8 @@ class ServerFlowTest(unittest.TestCase):
         self.lefts.clear()
         self.rights.clear()
         self.wheels.clear()
+        self.typed.clear()
+        self.keys.clear()
 
     def request(
         self,
@@ -106,10 +113,16 @@ class ServerFlowTest(unittest.TestCase):
             'id="zoomReset"',
             'id="zoomIn"',
             'id="cursorMark"',
+            'id="textInput"',
+            'id="textSend"',
+            'id="backspaceBtn"',
+            'id="enterBtn"',
             "/move",
             "/left",
             "/right",
             "/wheel",
+            "/type",
+            "/key",
             "移动光标",
         ):
             self.assertIn(marker, text)
@@ -197,6 +210,26 @@ class ServerFlowTest(unittest.TestCase):
         self.assertEqual(self.wheels, [server.WHEEL_DELTA, -server.WHEEL_DELTA])
         self.assertEqual(self.moves, [], "点击和滚轮不应改变光标位置")
 
+    def test_04b_type_text_and_press_keys(self) -> None:
+        self.clear_events()
+
+        self.assertEqual(self.post_json("/type", {"text": "你好 Hello 123!"})[0], 200)
+        self.assertEqual(self.post_json("/type", {"text": "  leading and trailing  "})[0], 200)
+        self.assertEqual(self.post_json("/type", {"text": "emoji😀换行\n下一行\tTab"})[0], 200)
+        self.assertEqual(self.post_json("/key", {"key": "backspace"})[0], 200)
+        self.assertEqual(self.post_json("/key", {"key": "enter"})[0], 200)
+        self.assertEqual(self.post_json("/key", {"key": "tab"})[0], 200)
+
+        self.assertEqual(
+            self.typed,
+            ["你好 Hello 123!", "  leading and trailing  ", "emoji😀换行\n下一行\tTab"],
+        )
+        self.assertEqual(self.keys, ["backspace", "enter", "tab"])
+        self.assertEqual(self.moves, [], "文字输入不应改变光标位置")
+        self.assertEqual(self.lefts, [], "文字输入不应触发左键")
+        self.assertEqual(self.rights, [], "文字输入不应触发右键")
+        self.assertEqual(self.wheels, [], "文字输入不应触发滚轮")
+
     def test_05_invalid_and_unauthorized_requests_do_nothing(self) -> None:
         self.clear_events()
 
@@ -206,6 +239,8 @@ class ServerFlowTest(unittest.TestCase):
             ("/left", {}),
             ("/right", {}),
             ("/wheel", {"direction": "up"}),
+            ("/type", {"text": "hello"}),
+            ("/key", {"key": "backspace"}),
         ):
             self.assertEqual(self.post_json(path, payload, cookie=None)[0], 403)
             self.assertEqual(self.post_json(path, payload, cookie="screen_tap_key=bad")[0], 403)
@@ -220,6 +255,29 @@ class ServerFlowTest(unittest.TestCase):
         self.assertEqual(self.post_json("/move", [0.5, 0.5])[0], 400)
         self.assertEqual(self.post_json("/wheel", {"direction": "left"})[0], 400)
         self.assertEqual(self.post_json("/wheel", {})[0], 400)
+        self.assertEqual(self.post_json("/type", {})[0], 400)
+        self.assertEqual(self.post_json("/type", {"text": ""})[0], 400)
+        self.assertEqual(self.post_json("/type", {"text": 123})[0], 400)
+        self.assertEqual(self.post_json("/type", {"text": ["a"]})[0], 400)
+        self.assertEqual(self.post_json("/type", {"text": "x" * (server.MAX_TEXT_LEN + 1)})[0], 400)
+        self.assertEqual(self.post_json("/type", {"text": "bad\u0000text"})[0], 400)
+        self.assertEqual(self.post_json("/type", {"text": "bad\u001btext"})[0], 400)
+        self.assertEqual(self.post_json("/key", {})[0], 400)
+        self.assertEqual(self.post_json("/key", {"key": "ctrl+c"})[0], 400)
+        self.assertEqual(self.post_json("/key", {"key": "delete"})[0], 400)
+        self.assertEqual(self.post_json("/key", {"key": 1})[0], 400)
+        status, _, _ = self.request(
+            "POST", "/type", b'{"text":"hi"}', {"Content-Type": "text/plain", "Cookie": COOKIE}
+        )
+        self.assertEqual(status, 415)
+        status, _, _ = self.request(
+            "POST", "/key", b'{"key":"backspace"}', {"Content-Type": "text/plain", "Cookie": COOKIE}
+        )
+        self.assertEqual(status, 415)
+        status, _, _ = self.request(
+            "POST", "/type", b" " * 9000, {**JSON_HEADERS, "Cookie": COOKIE}
+        )
+        self.assertEqual(status, 400)
 
         status, _, _ = self.request(
             "POST", "/move", b'{"x":0.5,"y":0.5}', {"Content-Type": "text/plain", "Cookie": COOKIE}
@@ -235,7 +293,7 @@ class ServerFlowTest(unittest.TestCase):
         self.assertEqual(status, 400)
 
         # 方法 / 路径错误
-        for path in ("/move", "/left", "/right", "/wheel"):
+        for path in ("/move", "/left", "/right", "/wheel", "/type", "/key"):
             self.assertEqual(self.request("GET", path, headers={"Cookie": COOKIE})[0], 405)
         self.assertEqual(self.post_json("/click", {"x": 0.5, "y": 0.5})[0], 404)
         self.assertEqual(self.post_json("/unknown", {})[0], 404)
@@ -249,6 +307,8 @@ class ServerFlowTest(unittest.TestCase):
         self.assertEqual(self.lefts, [])
         self.assertEqual(self.rights, [])
         self.assertEqual(self.wheels, [])
+        self.assertEqual(self.typed, [])
+        self.assertEqual(self.keys, [])
 
     def test_06_no_auth_mode_and_coordinate_math(self) -> None:
         old_hub = self.app.hub
@@ -293,6 +353,51 @@ class ServerFlowTest(unittest.TestCase):
             httpd.shutdown()
             httpd.server_close()
             thread.join(timeout=3)
+
+
+class KeyboardHelperTest(unittest.TestCase):
+    def test_input_struct_layout(self) -> None:
+        if sys.platform == "win32":
+            expected = 40 if ctypes.sizeof(ctypes.c_void_p) == 8 else 28
+            self.assertEqual(ctypes.sizeof(server.INPUT), expected)
+
+    def test_build_unicode_inputs_for_text_newline_and_tab(self) -> None:
+        self.assertEqual(server._build_text_inputs(""), [])  # noqa: SLF001
+        inputs = server._build_text_inputs("A中😀\n\t")  # noqa: SLF001
+        # A(2) + 中(2) + emoji 代理对 2 个码元(4) + 回车(2) + Tab(2) = 12 个键盘事件
+        self.assertEqual(len(inputs), 12)
+        self.assertTrue(all(item.type == server.INPUT_KEYBOARD for item in inputs))
+
+        down = inputs[0]
+        self.assertEqual(down.ki.wScan, ord("A"))
+        self.assertEqual(down.ki.wVk, 0)
+        self.assertEqual(down.ki.dwFlags, server.KEYEVENTF_UNICODE)
+        up = inputs[1]
+        self.assertEqual(up.ki.wScan, ord("A"))
+        self.assertEqual(up.ki.dwFlags, server.KEYEVENTF_UNICODE | server.KEYEVENTF_KEYUP)
+
+        # 中文是单个 UTF-16 码元；emoji 拆成高低代理两个码元
+        self.assertEqual(inputs[2].ki.wScan, ord("中"))
+        expected_units = [int.from_bytes(b, "little") for b in (b"\x3d\xd8", b"\x00\xde")]
+        self.assertEqual(
+            [inputs[i].ki.wScan for i in (4, 6)],
+            expected_units,
+        )
+
+        # 换行和 Tab 分别转为 VK_RETURN、VK_TAB 的按下/抬起
+        self.assertEqual(inputs[8].ki.wVk, server.VK_RETURN)
+        self.assertEqual(inputs[9].ki.wVk, server.VK_RETURN)
+        self.assertEqual(inputs[9].ki.dwFlags, server.KEYEVENTF_KEYUP)
+        self.assertEqual(inputs[10].ki.wVk, server.VK_TAB)
+        self.assertEqual(inputs[11].ki.wVk, server.VK_TAB)
+        self.assertEqual(inputs[11].ki.dwFlags, server.KEYEVENTF_KEYUP)
+
+        # \r\n 归一化为单个回车，而不是两个
+        self.assertEqual(len(server._build_text_inputs("a\r\nb")), 6)  # noqa: SLF001
+
+    def test_unknown_key_rejected_before_sending(self) -> None:
+        with self.assertRaises(ValueError):
+            server.press_key("ctrl+c")
 
 
 class KeyFileTest(unittest.TestCase):
